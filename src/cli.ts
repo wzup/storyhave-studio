@@ -166,7 +166,7 @@ async function main(): Promise<void> {
 
   // Stage 1: Multimodal Analysis & Scripting
   console.log("\n[Stage 1] Detecting workflow steps & generating TikTok-safe copy...");
-  const { analysis, cached: analysisCached, lintWarnings } = await runAnalyzeStage({
+  const { analysis, cached: analysisCached, modelUsed, lintWarnings } = await runAnalyzeStage({
     ingest,
     config,
     costTracker,
@@ -174,7 +174,7 @@ async function main(): Promise<void> {
     scriptOverridePath: args.script,
   });
   console.log(
-    `  ✓ ${analysisCached ? "Loaded cached/override" : `Analyzed via ${config.GEMINI_MODEL}`} | ${analysis.steps.length} steps | Hook: "${analysis.hook_banner_text}"`
+    `  ✓ ${analysisCached ? "Loaded cached/override" : `Analyzed via ${modelUsed}`} | ${analysis.steps.length} steps | Hook: "${analysis.hook_banner_text}"`
   );
   for (const w of lintWarnings) console.warn(`  ⚠ ${w}`);
 

@@ -9,6 +9,7 @@ import type { CostTracker } from "../utils/costTracker.js";
 export interface AnalyzeScreenRecordingOptions {
   apiKey: string;
   model: string;
+  fallbackModel?: string;
   videoProxyPath: string;
   videoDurationSec: number;
   fps: number;
@@ -68,9 +69,19 @@ async function waitForFileActive(ai: GoogleGenAI, fileName: string, timeoutMs = 
   throw new Error(`Timed out waiting for Gemini file ${fileName} to become ACTIVE`);
 }
 
+function isTransientError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /\b(429|500|502|503|504)\b|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded/i.test(msg);
+}
+
+export interface GeminiAnalysisOutcome {
+  analysis: AnalysisResult;
+  modelUsed: string;
+}
+
 export async function analyzeScreenRecordingWithGemini(
   options: AnalyzeScreenRecordingOptions
-): Promise<AnalysisResult> {
+): Promise<GeminiAnalysisOutcome> {
   const ai = new GoogleGenAI({ apiKey: options.apiKey });
 
   const uploaded = await ai.files.upload({
@@ -88,37 +99,74 @@ export async function analyzeScreenRecordingWithGemini(
   try {
     await waitForFileActive(ai, uploaded.name);
 
-    const interaction = await ai.interactions.create({
-      model: options.model,
-      input: [
-        {
-          type: "video",
-          uri: uploaded.uri,
-          mime_type: "video/mp4",
-          resolution: options.resolution,
-          processing: {
-            type: "static",
-            fps: options.fps,
-            content_layers: ["frames"],
-          },
-        },
-        {
-          type: "text",
-          text: buildAnalysisPrompt(options.videoDurationSec, options.lintFeedback),
-        },
-      ],
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: ANALYSIS_JSON_SCHEMA as unknown as Record<string, unknown>,
-      },
-    });
+    const modelsToTry = [options.model];
+    if (options.fallbackModel && options.fallbackModel !== options.model) {
+      modelsToTry.push(options.fallbackModel);
+    }
+
+    let interaction: Awaited<ReturnType<typeof ai.interactions.create>> | null = null;
+    let activeModel = options.model;
+    let lastError: unknown;
+
+    for (const candidateModel of modelsToTry) {
+      const maxRetries = 2;
+      for (let retry = 0; retry <= maxRetries; retry++) {
+        try {
+          activeModel = candidateModel;
+          interaction = await ai.interactions.create({
+            model: candidateModel,
+            input: [
+              {
+                type: "video",
+                uri: uploaded.uri,
+                mime_type: "video/mp4",
+                resolution: options.resolution,
+                processing: {
+                  type: "static",
+                  fps: options.fps,
+                  content_layers: ["frames"],
+                },
+              },
+              {
+                type: "text",
+                text: buildAnalysisPrompt(options.videoDurationSec, options.lintFeedback),
+              },
+            ],
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: ANALYSIS_JSON_SCHEMA as unknown as Record<string, unknown>,
+            },
+          });
+          break;
+        } catch (err) {
+          lastError = err;
+          if (!isTransientError(err)) throw err;
+          if (retry < maxRetries) {
+            const delayMs = 2000 * Math.pow(2, retry);
+            console.warn(
+              `  ⚠ ${candidateModel} transient error (retrying in ${delayMs / 1000}s)...`
+            );
+            await new Promise((r) => setTimeout(r, delayMs));
+          } else if (candidateModel !== modelsToTry[modelsToTry.length - 1]) {
+            console.warn(
+              `  ⚠ ${candidateModel} still busy (503/429); falling back to ${modelsToTry[modelsToTry.length - 1]}...`
+            );
+          }
+        }
+      }
+      if (interaction) break;
+    }
+
+    if (!interaction) {
+      throw lastError ?? new Error("Gemini interaction failed across all configured models.");
+    }
 
     const usage = interaction.usage;
     if (options.costTracker && usage) {
       const inputTokens = usage.total_input_tokens ?? 0;
       const outputTokens = usage.total_output_tokens ?? 0;
-      options.costTracker.recordGeminiUsage(options.model, inputTokens, outputTokens);
+      options.costTracker.recordGeminiUsage(activeModel, inputTokens, outputTokens);
     }
 
     const rawText = interaction.output_text;
@@ -127,7 +175,10 @@ export async function analyzeScreenRecordingWithGemini(
     }
 
     const parsedJson: unknown = JSON.parse(rawText);
-    return AnalysisResultSchema.parse(parsedJson);
+    return {
+      analysis: AnalysisResultSchema.parse(parsedJson),
+      modelUsed: activeModel,
+    };
   } finally {
     await ai.files.delete({ name: uploaded.name }).catch(() => {
       // Best-effort cleanup so remote file storage doesn't accumulate

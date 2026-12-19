@@ -19,6 +19,7 @@ export interface AnalyzeStageOutput {
   analysis: AnalysisResult;
   cachePath: string;
   cached: boolean;
+  modelUsed: string;
   lintWarnings: string[];
 }
 
@@ -38,7 +39,13 @@ export async function runAnalyzeStage(options: AnalyzeStageOptions): Promise<Ana
       const msg = lint.violations.map((v) => `  - [${v.field}] ${v.detail}`).join("\n");
       throw new Error(`Script override failed TikTok-safe copy linter:\n${msg}`);
     }
-    return { analysis: sanitized, cachePath: path.resolve(scriptOverridePath), cached: true, lintWarnings: lint.warnings };
+    return {
+      analysis: sanitized,
+      cachePath: path.resolve(scriptOverridePath),
+      cached: true,
+      modelUsed: "script-override",
+      lintWarnings: lint.warnings,
+    };
   }
 
   // 2. Disk cache hit ($0 API cost)
@@ -49,7 +56,13 @@ export async function runAnalyzeStage(options: AnalyzeStageOptions): Promise<Ana
       const sanitized = sanitizeTimeline(parsed, ingest.cfrProbe.durationSec);
       const lint = lintAnalysisCopy(sanitized);
       if (lint.ok) {
-        return { analysis: sanitized, cachePath, cached: true, lintWarnings: lint.warnings };
+        return {
+          analysis: sanitized,
+          cachePath,
+          cached: true,
+          modelUsed: "cached",
+          lintWarnings: lint.warnings,
+        };
       }
       console.warn("[Stage 1] Cached analysis failed copy lint; regenerating via Gemini...");
     } catch (err: unknown) {
@@ -70,9 +83,10 @@ export async function runAnalyzeStage(options: AnalyzeStageOptions): Promise<Ana
   const maxAttempts = 3;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const rawAnalysis = await analyzeScreenRecordingWithGemini({
+    const { analysis: rawAnalysis, modelUsed } = await analyzeScreenRecordingWithGemini({
       apiKey,
       model: config.GEMINI_MODEL,
+      fallbackModel: config.GEMINI_FALLBACK_MODEL || undefined,
       videoProxyPath: ingest.geminiProxyPath,
       videoDurationSec: ingest.cfrProbe.durationSec,
       fps: config.GEMINI_VIDEO_FPS,
@@ -86,7 +100,7 @@ export async function runAnalyzeStage(options: AnalyzeStageOptions): Promise<Ana
 
     if (lint.ok) {
       await writeFile(cachePath, JSON.stringify(sanitized, null, 2) + "\n", "utf8");
-      return { analysis: sanitized, cachePath, cached: false, lintWarnings: lint.warnings };
+      return { analysis: sanitized, cachePath, cached: false, modelUsed, lintWarnings: lint.warnings };
     }
 
     lintFeedback = lint.violations.map((v) => `- [${v.field}] ${v.detail}`).join("\n");

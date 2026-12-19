@@ -5,6 +5,7 @@ import { FramingModeSchema } from "../schemas/pipeline.js";
 const EnvSchema = z.object({
   GEMINI_API_KEY: z.string().optional().default(""),
   GEMINI_MODEL: z.string().min(1).default("gemini-4-hydrogen"),
+  GEMINI_FALLBACK_MODEL: z.string().optional().default("gemini-3.5-flash-lite"),
   GEMINI_VIDEO_FPS: z.coerce.number().gt(0).lte(24).default(2),
   GEMINI_VIDEO_RESOLUTION: z.enum(["low", "medium", "high"]).default("medium"),
 
