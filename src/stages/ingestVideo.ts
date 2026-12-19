@@ -39,9 +39,13 @@ export async function runIngestStage(params: {
 
   const cfrVideoPath = path.join(cacheDir, `${inputHash}_cfr.mp4`);
   const geminiProxyPath = path.join(cacheDir, `${inputHash}_gemini_proxy.mp4`);
+  const rawAudioPath = rawProbe.hasAudio
+    ? path.join(cacheDir, `${inputHash}_raw_audio.wav`)
+    : null;
 
   const hasCfr = !forceNormalize && (await fileExists(cfrVideoPath));
   const hasProxy = !forceNormalize && (await fileExists(geminiProxyPath));
+  const hasRawAudio = !rawAudioPath || (!forceNormalize && (await fileExists(rawAudioPath)));
 
   if (!hasCfr) {
     const colorFilters: string[] = [];
@@ -124,6 +128,21 @@ export async function runIngestStage(params: {
     ]);
   }
 
+  if (rawAudioPath && !hasRawAudio) {
+    await runFfmpeg(config.FFMPEG_PATH, [
+      "-i",
+      resolvedInput,
+      "-vn",
+      "-ar",
+      "48000",
+      "-ac",
+      "2",
+      "-c:a",
+      "pcm_s16le",
+      rawAudioPath,
+    ]);
+  }
+
   const cfrProbe = await probeVideo(config.FFPROBE_PATH, cfrVideoPath);
 
   return {
@@ -131,7 +150,8 @@ export async function runIngestStage(params: {
     rawProbe,
     cfrVideoPath,
     geminiProxyPath,
+    rawAudioPath,
     cfrProbe,
-    cached: hasCfr && hasProxy,
+    cached: hasCfr && hasProxy && hasRawAudio,
   };
 }

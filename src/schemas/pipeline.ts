@@ -26,6 +26,7 @@ export const IngestResultSchema = z.object({
   rawProbe: VideoProbeSchema,
   cfrVideoPath: z.string(),
   geminiProxyPath: z.string(),
+  rawAudioPath: z.string().nullable().optional(),
   cfrProbe: VideoProbeSchema,
   cached: z.boolean(),
 });
@@ -55,12 +56,64 @@ export const StepItemSchema = z.object({
 });
 export type StepItem = z.infer<typeof StepItemSchema>;
 
+export const PrivacyBlurSchema = z.object({
+  src_start: z.number().nonnegative(),
+  src_end: z.number().positive(),
+  /** Normalized [0..1] rectangle in source video coordinates */
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+  w: z.number().gt(0).max(1),
+  h: z.number().gt(0).max(1),
+  radius: z.number().int().min(4).max(60).optional().default(28),
+});
+export type PrivacyBlur = z.infer<typeof PrivacyBlurSchema>;
+
+export const SoundCueSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("raw_oneshot"),
+    label: z.string().optional(),
+    src_time: z.number().nonnegative(),
+    clip_duration: z.number().positive().max(3).optional().default(0.45),
+    gain_db: z.number().min(-40).max(6).optional().default(-14),
+    /** Deduplication group (e.g. "story_pop") enforcing non-overlapping minimum spacing */
+    group: z.string().optional(),
+    min_spacing_sec: z.number().positive().optional().default(0.55),
+  }),
+  z.object({
+    kind: z.literal("raw_bed"),
+    label: z.string().optional(),
+    src_start: z.number().nonnegative(),
+    src_end: z.number().positive(),
+    gain_db: z.number().min(-40).max(6).optional().default(-16),
+    fade_in: z.number().nonnegative().optional().default(0.25),
+    fade_out: z.number().nonnegative().optional().default(0.35),
+  }),
+  z.object({
+    kind: z.literal("sfx_typing"),
+    label: z.string().optional(),
+    src_start: z.number().nonnegative(),
+    src_end: z.number().positive(),
+    gain_db: z.number().min(-40).max(6).optional().default(-18),
+    clicks_per_sec: z.number().positive().max(15).optional().default(5.2),
+  }),
+  z.object({
+    kind: z.literal("sfx_oneshot"),
+    label: z.string().optional(),
+    sfx: z.enum(["copy_pop"]),
+    src_time: z.number().nonnegative(),
+    gain_db: z.number().min(-40).max(6).optional().default(-14),
+  }),
+]);
+export type SoundCue = z.infer<typeof SoundCueSchema>;
+
 export const AnalysisResultSchema = z.object({
   steps: z.array(StepItemSchema).min(1).max(15),
   hook_banner_text: z.string().min(3).max(80),
   tiktok_caption: z.string().min(5).max(400),
   hashtags: z.array(z.string().min(2)).min(3).max(12),
   pinned_comment: z.string().min(5).max(300),
+  privacy_blurs: z.array(PrivacyBlurSchema).optional(),
+  sound_cues: z.array(SoundCueSchema).optional(),
 });
 export type AnalysisResult = z.infer<typeof AnalysisResultSchema>;
 

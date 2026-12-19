@@ -8,9 +8,11 @@ import {
   parseLoudnormStats,
 } from "../ffmpeg/filters.js";
 import { runFfmpeg } from "../ffmpeg/runner.js";
+import { buildSoundDesignBed } from "../ffmpeg/sfxGenerator.js";
 import type {
   AnalysisResult,
   FramingMode,
+  IngestResult,
   RenderedSegment,
   SynthesizedStep,
   WordTimestamp,
@@ -19,6 +21,7 @@ import { shortHash } from "../utils/hash.js";
 
 export interface MasterRenderOptions {
   experimentId: string;
+  ingest: IngestResult;
   analysis: AnalysisResult;
   synthesizedSteps: SynthesizedStep[];
   segments: RenderedSegment[];
@@ -129,11 +132,74 @@ export async function runMasterRenderStage(
     concatVoicePath,
   ]);
 
-  // 4. Audio Pre-Bus (highpass + voice compressor + optional BGM sidechain ducking)
+  // 4. Audio Pre-Bus (highpass + voice compressor + optional time-mapped SFX/original bed + optional BGM ducking)
   const bgmTrackPath = await discoverBgmTrack(options.bgmPath);
+  const soundBedPath =
+    analysis.sound_cues && analysis.sound_cues.length > 0
+      ? await buildSoundDesignBed({
+          ffmpegPath: config.FFMPEG_PATH,
+          rawAudioPath: options.ingest.rawAudioPath ?? null,
+          cues: analysis.sound_cues,
+          plan: segments.map((s) => s.plan),
+          totalDurationSec: totalDurationTargetSec,
+          workDir,
+        })
+      : null;
+
   const preMasterAudioPath = path.join(workDir, "audio_premaster.wav");
 
-  if (bgmTrackPath) {
+  if (soundBedPath && bgmTrackPath) {
+    const mixFilter = [
+      "[0:a]highpass=f=85,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=120:makeup=2,asplit=3[vo_main][vo_sc1][vo_sc2]",
+      "[1:a][vo_sc1]sidechaincompress=threshold=0.04:ratio=2.5:attack=20:release=180[sfx_ducked]",
+      "[2:a]volume=0.14,aloop=loop=-1:size=2e+09,atrim=0:" +
+        totalDurationTargetSec.toFixed(4) +
+        ",asetpts=PTS-STARTPTS[bgm_loop]",
+      "[bgm_loop][vo_sc2]sidechaincompress=threshold=0.03:ratio=6:attack=25:release=250[bgm_ducked]",
+      "[vo_main][sfx_ducked][bgm_ducked]amix=inputs=3:duration=first:normalize=0[aout]",
+    ].join(";");
+
+    await runFfmpeg(config.FFMPEG_PATH, [
+      "-i",
+      concatVoicePath,
+      "-i",
+      soundBedPath,
+      "-i",
+      bgmTrackPath,
+      "-filter_complex",
+      mixFilter,
+      "-map",
+      "[aout]",
+      "-ar",
+      "48000",
+      "-ac",
+      "2",
+      preMasterAudioPath,
+    ]);
+  } else if (soundBedPath) {
+    // Voiceover front-and-center; authentic UI clicks/pop-ups, soft typing, copy pop & story music gently ducked underneath
+    const sfxMixFilter = [
+      "[0:a]highpass=f=85,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=120:makeup=2,asplit=2[vo_main][vo_sc]",
+      "[1:a][vo_sc]sidechaincompress=threshold=0.04:ratio=2.6:attack=18:release=180[sfx_ducked]",
+      "[vo_main][sfx_ducked]amix=inputs=2:duration=first:normalize=0[aout]",
+    ].join(";");
+
+    await runFfmpeg(config.FFMPEG_PATH, [
+      "-i",
+      concatVoicePath,
+      "-i",
+      soundBedPath,
+      "-filter_complex",
+      sfxMixFilter,
+      "-map",
+      "[aout]",
+      "-ar",
+      "48000",
+      "-ac",
+      "2",
+      preMasterAudioPath,
+    ]);
+  } else if (bgmTrackPath) {
     const duckFilter = [
       "[0:a]highpass=f=85,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=120:makeup=2,asplit=2[vo_main][vo_sc]",
       "[1:a]volume=0.14,aloop=loop=-1:size=2e+09,atrim=0:" +

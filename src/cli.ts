@@ -217,6 +217,7 @@ async function main(): Promise<void> {
 
   const mastered = await runMasterRenderStage({
     experimentId,
+    ingest,
     analysis,
     synthesizedSteps: synthesized,
     segments,

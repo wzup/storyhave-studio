@@ -7,6 +7,7 @@ import type {
   AnalysisResult,
   ElasticPlanStep,
   IngestResult,
+  PrivacyBlur,
   RenderedSegment,
   SynthesizedStep,
 } from "../schemas/pipeline.js";
@@ -21,21 +22,65 @@ async function fileExists(p: string): Promise<boolean> {
   }
 }
 
+/**
+ * Builds a source-time-locked privacy blur chain applied BEFORE elastic speed warping
+ * so blurred regions (e.g., personal Telegram contacts) stay 100% frame-accurate.
+ */
+function buildPrivacyBlurPrefix(params: {
+  inLabel: string;
+  outLabel: string;
+  blurs: PrivacyBlur[];
+  width: number;
+  height: number;
+}): string {
+  const { inLabel, outLabel, blurs, width, height } = params;
+  if (blurs.length === 0) return "";
+
+  const chains: string[] = [];
+  let current = inLabel;
+
+  for (let i = 0; i < blurs.length; i++) {
+    const b = blurs[i]!;
+    const px = Math.max(0, Math.min(width - 2, Math.round(b.x * width)));
+    const py = Math.max(0, Math.min(height - 2, Math.round(b.y * height)));
+    const pw = Math.max(2, Math.min(width - px, Math.floor((b.w * width) / 2) * 2));
+    const ph = Math.max(2, Math.min(height - py, Math.floor((b.h * height) / 2) * 2));
+    const rad = Math.min(b.radius ?? 28, Math.floor(Math.min(pw, ph) / 4));
+    const next = i === blurs.length - 1 ? outLabel : `_pb${i}`;
+
+    chains.push(
+      `[${current}]split=2[_pbase${i}][_pcrop${i}]`,
+      `[_pcrop${i}]crop=${pw}:${ph}:${px}:${py},boxblur=${rad}:2[_pblur${i}]`,
+      `[_pbase${i}][_pblur${i}]overlay=${px}:${py}:enable='between(t,${b.src_start.toFixed(3)},${b.src_end.toFixed(3)})'[${next}]`
+    );
+    current = next;
+  }
+
+  return chains.join(";");
+}
+
 async function renderSingleSegment(params: {
   plan: ElasticPlanStep;
   synth: SynthesizedStep;
   ingest: IngestResult;
+  privacyBlurs: PrivacyBlur[];
   config: AppConfig;
   segmentsDir: string;
 }): Promise<RenderedSegment> {
-  const { plan, synth, ingest, config, segmentsDir } = params;
+  const { plan, synth, ingest, privacyBlurs, config, segmentsDir } = params;
   const { width, height } = ingest.cfrProbe;
+
+  // Keep only privacy blurs that overlap this step's source time range
+  const activeBlurs = privacyBlurs.filter(
+    (b) => b.src_end > plan.vidStart && b.src_start < plan.vidEnd
+  );
 
   const segKey = shortHash(
     JSON.stringify({
       inputHash: ingest.inputHash,
       plan,
       audioPath: synth.audioPath,
+      activeBlurs,
     }),
     16
   );
@@ -61,16 +106,28 @@ async function renderSingleSegment(params: {
     ]);
   }
 
-  // 2. Frame-exact elastic video warp
+  // 2. Frame-exact elastic video warp (with optional source-locked privacy blurs)
   if (!hasVideo) {
-    let filterComplex: string;
+    const srcLabel = activeBlurs.length > 0 ? "vsrc_blurred" : "0:v";
+    const blurPrefix =
+      activeBlurs.length > 0
+        ? buildPrivacyBlurPrefix({
+            inLabel: "0:v",
+            outLabel: srcLabel,
+            blurs: activeBlurs,
+            width,
+            height,
+          }) + ";"
+        : "";
+
+    let warpGraph: string;
 
     if (plan.mode === "freeze_pad") {
       // Play action at 1.0x, clone final frame with subtle smooth 1.0x -> 1.04x push-in zoom
       const padSec = (plan.freezePadDurationSec + 0.35).toFixed(4);
       const totalDur = plan.targetDurationSec.toFixed(4);
-      filterComplex = [
-        `[0:v]trim=start=${plan.vidStart}:end=${plan.vidEnd},setpts=PTS-STARTPTS`,
+      warpGraph = [
+        `[${srcLabel}]trim=start=${plan.vidStart}:end=${plan.vidEnd},setpts=PTS-STARTPTS`,
         `tpad=stop_mode=clone:stop_duration=${padSec}`,
         `fps=${TARGET_FPS}`,
         `scale=w='trunc(iw*(1+0.04*min(1,t/${totalDur}))/2)*2':h=-2:eval=frame:flags=bicubic`,
@@ -79,24 +136,29 @@ async function renderSingleSegment(params: {
       ].join(",");
     } else if (plan.zones.length === 1) {
       const z = plan.zones[0]!;
-      filterComplex = [
-        `[0:v]trim=start=${z.srcStart}:end=${z.srcEnd},setpts=(PTS-STARTPTS)/${z.speed}`,
+      warpGraph = [
+        `[${srcLabel}]trim=start=${z.srcStart}:end=${z.srcEnd},setpts=(PTS-STARTPTS)/${z.speed}`,
         `tpad=stop_mode=clone:stop_duration=0.25`,
         `fps=${TARGET_FPS}`,
         `trim=end_frame=${plan.targetFrames},setpts=PTS-STARTPTS,format=yuv420p,setsar=1[vout]`,
       ].join(",");
     } else {
-      // Multi-zone (lead / compressed middle / tail)
+      // Multi-zone (lead / compressed middle / tail) — split blurred stream for each zone
+      const splitOutputs = plan.zones.map((_, idx) => `[s${idx}]`).join("");
+      const splitLine = `[${srcLabel}]split=${plan.zones.length}${splitOutputs}`;
       const zoneChains = plan.zones.map(
         (z, idx) =>
-          `[0:v]trim=start=${z.srcStart}:end=${z.srcEnd},setpts=(PTS-STARTPTS)/${z.speed},fps=${TARGET_FPS}[z${idx}]`
+          `[s${idx}]trim=start=${z.srcStart}:end=${z.srcEnd},setpts=(PTS-STARTPTS)/${z.speed},fps=${TARGET_FPS}[z${idx}]`
       );
       const concatInputs = plan.zones.map((_, idx) => `[z${idx}]`).join("");
-      filterComplex = [
+      warpGraph = [
+        splitLine,
         ...zoneChains,
         `${concatInputs}concat=n=${plan.zones.length}:v=1:a=0,tpad=stop_mode=clone:stop_duration=0.25,fps=${TARGET_FPS},trim=end_frame=${plan.targetFrames},setpts=PTS-STARTPTS,format=yuv420p,setsar=1[vout]`,
       ].join(";");
     }
+
+    const filterComplex = `${blurPrefix}${warpGraph}`;
 
     await runFfmpeg(config.FFMPEG_PATH, [
       "-i",
@@ -158,6 +220,7 @@ export async function runElasticSyncStage(params: {
           plan: stepPlan,
           synth: synthesizedSteps[i + offset]!,
           ingest,
+          privacyBlurs: analysis.privacy_blurs ?? [],
           config,
           segmentsDir,
         })
