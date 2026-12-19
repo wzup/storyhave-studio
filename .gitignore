@@ -1,0 +1,26 @@
+# Dependencies & build
+node_modules/
+dist/
+
+# Environment secrets
+.env
+.env.local
+.env.*.local
+
+# Heavy media, caches & rendered outputs
+cache/
+output_ready/
+assets/input/*
+!assets/input/.gitkeep
+assets/bgm/*
+!assets/bgm/.gitkeep
+
+# Local experiment logs (optional: remove if you want to commit ledger)
+data/*.json
+!data/.gitkeep
+
+# OS & editor junk
+.DS_Store
+*.log
+.idea/
+.vscode/

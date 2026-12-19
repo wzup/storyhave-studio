@@ -1,0 +1,33 @@
+{
+  "name": "storyhave-studio",
+  "version": "0.1.0",
+  "description": "Headless, ultra-low-cost, zero-censorship short-form video production engine for StoryHave (@storyhave_bot)",
+  "author": "StoryHave <hello@storyhave.com>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wzup/storyhave-studio.git"
+  },
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "reel1": "tsx src/cli.ts",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@google/genai": "^3.8.0",
+    "dotenv": "^16.4.7",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.8"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

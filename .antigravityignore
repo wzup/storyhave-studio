@@ -1,0 +1,13 @@
+# IDE metadata
+.idea/
+
+# Ignore heavy package dependencies
+node_modules/
+
+# Heavy build and distribution artifacts
+dist/
+.next/
+
+# Version Control Internals
+.git/
+
