@@ -1,4 +1,4 @@
-import type { WordTimestamp } from "../schemas/pipeline.js";
+import type { LanguageCode, WordTimestamp } from "../schemas/pipeline.js";
 
 export interface AssGeneratorOptions {
   /** Global timeline word timestamps across the entire concatenated reel */
@@ -7,7 +7,9 @@ export interface AssGeneratorOptions {
   hookBannerText: string;
   /** Duration of hook banner in seconds (default 2.2s) */
   hookBannerDurationSec?: number;
-  /** Font family name matching the TTF in assets/fonts/ (default: Montserrat ExtraBold) */
+  /** Content language (drives font choice and RTL shaping) */
+  language?: LanguageCode;
+  /** Font family name matching the TTF in assets/fonts/ */
   fontName?: string;
   /** Words grouped per visible TikTok caption chunk (2-4 recommended; default 3) */
   wordsPerPhrase?: number;
@@ -61,9 +63,14 @@ function chunkWords(words: WordTimestamp[], maxWordsPerPhrase: number): WordTime
  * - Hook Banner: Alignment=8, MarginV=260 (clears top nav bar; disappears at ~2.2s)
  */
 export function generateAssSubtitles(options: AssGeneratorOptions): string {
-  const fontName = options.fontName ?? "Montserrat ExtraBold";
+  const language = options.language ?? "en";
+  const isArabic = language === "ar";
+  const fontName =
+    options.fontName ?? (isArabic ? "Tajawal ExtraBold" : "Montserrat ExtraBold");
   const hookDur = options.hookBannerDurationSec ?? 2.2;
   const wordsPerPhrase = options.wordsPerPhrase ?? 3;
+  const captionFontSize = isArabic ? 70 : 66;
+  const hookFontSize = isArabic ? 62 : 56;
 
   const header = [
     "[Script Info]",
@@ -77,9 +84,10 @@ export function generateAssSubtitles(options: AssGeneratorOptions): string {
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
     // TikTok + Reels Dual Safe-Zone Dynamic Captions (white text, thick crisp black outline)
-    `Style: Caption,${fontName},66,&H00FFFFFF,&H0000EAFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,2,90,160,520,1`,
-    // High-contrast top-third scroll-stopper hook banner (opaque dark pill box, bright yellow-white text)
-    `Style: HookBanner,${fontName},56,&H00FFFFFF,&H0000EAFF,&H00121212,&H260E0E0E,-1,0,0,0,100,100,1,0,3,18,0,8,90,90,260,1`,
+    `Style: Caption,${fontName},${captionFontSize},&H00FFFFFF,&H0000EAFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,2,90,160,520,1`,
+    // High-contrast top-third scroll-stopper hook banner (opaque dark pill box, bright white text)
+    // NOTE: Spacing MUST be 0 for Arabic so libass/harfbuzz preserves cursive letter joining!
+    `Style: HookBanner,${fontName},${hookFontSize},&H00FFFFFF,&H0000EAFF,&H00121212,&H260E0E0E,-1,0,0,0,100,100,${isArabic ? 0 : 1},0,3,18,0,8,90,90,260,1`,
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -89,7 +97,8 @@ export function generateAssSubtitles(options: AssGeneratorOptions): string {
 
   // Layer 1: Scroll-stopping Hook Banner for first ~2.2s with quick crisp fade-out
   if (options.hookBannerText.trim().length > 0) {
-    const cleanHook = escapeAssText(options.hookBannerText.trim().toUpperCase());
+    const rawHook = options.hookBannerText.trim();
+    const cleanHook = escapeAssText(isArabic ? rawHook : rawHook.toUpperCase());
     events.push(
       `Dialogue: 1,${formatAssTime(0)},${formatAssTime(hookDur)},HookBanner,,0,0,0,,{\\fad(0,180)}${cleanHook}`
     );
@@ -100,6 +109,23 @@ export function generateAssSubtitles(options: AssGeneratorOptions): string {
   for (let pIdx = 0; pIdx < phrases.length; pIdx++) {
     const phrase = phrases[pIdx]!;
     const nextPhraseStart = phrases[pIdx + 1]?.[0]?.start;
+
+    if (isArabic) {
+      // For Arabic RTL, render each phrase cleanly as a single uninterrupted harfbuzz run
+      // so inline ASS tags never split Arabic cursive joining or invert BiDi word order.
+      const phraseStart = phrase[0]!.start;
+      const lastWord = phrase[phrase.length - 1]!;
+      let phraseEnd = Math.max(lastWord.end + 0.06, phraseStart + 0.15);
+      if (nextPhraseStart !== undefined) {
+        phraseEnd = Math.min(phraseEnd, nextPhraseStart);
+      }
+      if (phraseEnd <= phraseStart) phraseEnd = phraseStart + 0.08;
+      const lineText = phrase.map((t) => escapeAssText(t.word)).join(" ");
+      events.push(
+        `Dialogue: 0,${formatAssTime(phraseStart)},${formatAssTime(phraseEnd)},Caption,,0,0,0,,{\\c&H0000EAFF&}${lineText}`
+      );
+      continue;
+    }
 
     for (let wIdx = 0; wIdx < phrase.length; wIdx++) {
       const activeWord = phrase[wIdx]!;

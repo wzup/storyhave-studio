@@ -56,6 +56,7 @@ The Phase 1 orchestrator runs **6 deterministic stages** (`Stage 0` → `Stage 5
 - **Critical Timestamp-Trim Invariant:** **Never** run destructive FFmpeg `silenceremove` after receiving ElevenLabs timestamps — stripping leading silence shifts audio earlier and permanently lags captions. Always trim using known `trimStart`/`trimEnd` via `atrim` and subtract `trimStart` from every word via `shiftWordTimestamps()`.
 - **Continuous UGC Prosody:** Pass `previous_text`, `next_text`, and a fixed `seed` across consecutive ElevenLabs calls so 7 separate clips sound like one fluid voiceover.
 - **Brand Pronunciation vs Display Lock:** Map `storyhave_bot` / `@storyhave_bot` → `"Story Have bot"` via `prepareTtsText()` before TTS so engines never speak `"underscore"`, then deterministically collapse spoken tokens back into `storyhave_bot` via `applyTokenLock()` for `.ass` subtitles.
+- **Automatic Free-to-Low-Cost TTS Fallback:** Uses ElevenLabs (`eleven_turbo_v2_5` for EN, `eleven_multilingual_v2` for ES/AR/PT) while free quota is available, and automatically switches to `FishAudioTTSProvider` + `GeminiTranscribeAligner` on quota/payment errors (`isTtsQuotaOrPaymentError()`).
 - **Fallback Word Alignment:** Providers without native timestamps (`FishAudioTTSProvider` or `--audio <file>`) automatically invoke [`GeminiTranscribeAligner`](src/providers/alignment/geminiTranscribe.ts) (`gemini-transcribe-1` on `v1beta`, `mode: { type: "verbatim", timestamp_granularities: ["word"] }`, reading `word_info` annotations).
 
 ### Stage 3 — Frame-Snapped Elastic Sync & Privacy Blurs ([`src/stages/elasticSync.ts`](src/stages/elasticSync.ts), [`src/ffmpeg/elasticSolver.ts`](src/ffmpeg/elasticSolver.ts))
@@ -72,10 +73,14 @@ The Phase 1 orchestrator runs **6 deterministic stages** (`Stage 0` → `Stage 5
 ### Stage 4 — Mastering, Dual Safe-Zone ASS & Sound Design ([`src/stages/masterRender.ts`](src/stages/masterRender.ts), [`src/ffmpeg/`](src/ffmpeg/))
 - **Framing (`VIDEO_FRAMING_MODE`):**
   - Default **`framed`**: full-height iPhone recording centered over a dark blurred `1080x1920` backdrop. Never blindly center-crop `9:19.5` iPhone captures to `9:16` — it slices off ~18% vertically (deleting Telegram's top search bar and bottom Start/Message controls).
-  - Optional `--framing smart-crop` (38% upward-biased crop). Future v1.1 enhancement: `active_roi_zoom` using `focus_box`.
-- **ASS Dual Safe Zones ([`src/ffmpeg/assGenerator.ts`](src/ffmpeg/assGenerator.ts)):**
+  - **`active-roi-zoom` (Phase 1.5A):** Smooth subpixel `1.0x → 1.24x` zoom-in/out centered on each step's normalized `focus_box` inside the `framed` layout, paired with optional **Result-First Cold Open (`cold_open`)** splicing ~`1.6s` of the visual climax at `t = 0.00s` (with soft transition whoosh) to eliminate `0:01` blank-screen drop-offs.
+  - Optional `--framing smart-crop` (38% upward-biased crop).
+- **Custom High-CTR Cover Image ([`src/ffmpeg/coverGenerator.ts`](src/ffmpeg/coverGenerator.ts)):**
+  - Automatically renders `output_ready/<experiment_id>/cover.png` (`1080x1920`, centered inside TikTok's 3:4 Search/Profile grid safe zone) over the climax frame at `$0.00` cost, localized per language (`Montserrat ExtraBold` for EN/ES/PT, `Tajawal ExtraBold` for AR) and delivered to Telegram via `sendPhoto`.
+- **ASS Dual Safe Zones & Multilingual Shaping ([`src/ffmpeg/assGenerator.ts`](src/ffmpeg/assGenerator.ts)):**
   - Always declare `PlayResX: 1080` and `PlayResY: 1920` (omitting them makes `libass` default to `384x288` and scale margins ~5x).
-  - Dynamic captions: `Montserrat ExtraBold`, `Fontsize=66`, `Alignment=2`, `MarginL=90`, `MarginR=160`, `MarginV=520`, 2–3 words (`<= 18` chars) per phrase, yellow active-word pop (`{\c&H0000EAFF&\fscx106\fscy106}`).
+  - **Critical Arabic RTL invariant:** Always set `Spacing = 0` on Arabic ASS styles (`HookBanner`, `Headline`, `Highlight`, `Caption`) and render Arabic phrases as uninterrupted runs — any non-zero `Spacing` disables HarfBuzz cursive joining and breaks Arabic letters apart.
+  - Dynamic captions: `Montserrat ExtraBold` (or `Tajawal ExtraBold` for `ar`), `Fontsize=66` (`70` for `ar`), `Alignment=2`, `MarginL=90`, `MarginR=160`, `MarginV=520`, 2–3 words (`<= 18` chars) per phrase, yellow active-word pop (`{\c&H0000EAFF&\fscx106\fscy106}`).
   - Hook Banner (`0.0–2.2s`): `Alignment=8`, `MarginV=260` (clears TikTok/Reels top nav bar and sits cleanly beneath Telegram's search bar).
 - **Non-Overlapping Sound Design Bed ([`src/ffmpeg/timeMap.ts`](src/ffmpeg/timeMap.ts), [`src/ffmpeg/sfxGenerator.ts`](src/ffmpeg/sfxGenerator.ts)):**
   - **Never** `atempo`-speed original Telegram clicks/pop-ups or story music (causes chipmunk distortion and overlapping chimes).

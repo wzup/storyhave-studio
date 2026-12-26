@@ -21,6 +21,7 @@ export interface QaAndHandoffOptions {
   ingest: IngestResult;
   analysis: AnalysisResult;
   outputVideoPath: string;
+  coverImagePath?: string | null;
   framingMode: FramingMode;
   bgmTrack: string | null;
   cost: CostBreakdown;
@@ -236,6 +237,7 @@ export async function runQaAndHandoffStage(
       botToken: config.TELEGRAM_BOT_TOKEN,
       chatId: config.TELEGRAM_CHAT_ID,
       videoPath: outputVideoPath,
+      coverImagePath: options.coverImagePath ?? null,
       experimentId,
       width: probe.width,
       height: probe.height,
@@ -256,6 +258,8 @@ export async function runQaAndHandoffStage(
     outputVideoPath,
     copyTextPath,
     contactSheetPath,
+    coverImagePath: options.coverImagePath ?? null,
+    language: analysis.language ?? "en",
     hookBannerText: analysis.hook_banner_text,
     ctaTarget: "storyhave_bot",
     geminiModel: config.GEMINI_MODEL,

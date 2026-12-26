@@ -5,6 +5,7 @@ export interface TelegramHandoffPayload {
   botToken: string;
   chatId: string;
   videoPath: string;
+  coverImagePath?: string | null;
   experimentId: string;
   width: number;
   height: number;
@@ -65,6 +66,22 @@ export async function pushReelToTelegram(payload: TelegramHandoffPayload): Promi
   form.append("video", new Blob([videoBytes], { type: "video/mp4" }), fileName);
 
   await telegramPost(payload.botToken, "sendVideo", form);
+
+  if (payload.coverImagePath) {
+    const coverBytes = await readFile(payload.coverImagePath);
+    const coverForm = new FormData();
+    coverForm.append("chat_id", payload.chatId);
+    coverForm.append(
+      "caption",
+      `🖼️ Custom Cover — ${payload.experimentId} (use as TikTok / Reels / Shorts cover)`
+    );
+    coverForm.append(
+      "photo",
+      new Blob([coverBytes], { type: "image/png" }),
+      path.basename(payload.coverImagePath)
+    );
+    await telegramPost(payload.botToken, "sendPhoto", coverForm);
+  }
 
   const fullCaptionBlock = `${payload.caption}\n\n${payload.hashtags.join(" ")}`;
   const copyHtml = [

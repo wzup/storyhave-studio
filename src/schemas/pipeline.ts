@@ -1,7 +1,10 @@
 import { z } from "zod";
 
-export const FramingModeSchema = z.enum(["framed", "smart-crop"]);
+export const FramingModeSchema = z.enum(["framed", "smart-crop", "active-roi-zoom"]);
 export type FramingMode = z.infer<typeof FramingModeSchema>;
+
+export const LanguageCodeSchema = z.enum(["en", "es", "ar", "pt"]);
+export type LanguageCode = z.infer<typeof LanguageCodeSchema>;
 
 export const VideoProbeSchema = z.object({
   path: z.string(),
@@ -106,12 +109,31 @@ export const SoundCueSchema = z.discriminatedUnion("kind", [
 ]);
 export type SoundCue = z.infer<typeof SoundCueSchema>;
 
+export const ColdOpenSchema = z.object({
+  src_start: z.number().nonnegative(),
+  src_end: z.number().positive(),
+  /** Target visual duration of the opening payoff flash inside Step 1 (default 1.6s) */
+  duration_sec: z.number().min(0.8).max(2.5).optional().default(1.6),
+});
+export type ColdOpen = z.infer<typeof ColdOpenSchema>;
+
+export const CoverSpecSchema = z.object({
+  headline: z.string().min(3).max(55),
+  highlight: z.string().min(3).max(55),
+  cta_badge: z.string().min(3).max(55).optional().default("Telegram: storyhave_bot"),
+  src_frame_time: z.number().nonnegative().optional(),
+});
+export type CoverSpec = z.infer<typeof CoverSpecSchema>;
+
 export const AnalysisResultSchema = z.object({
+  language: LanguageCodeSchema.optional(),
   steps: z.array(StepItemSchema).min(1).max(15),
-  hook_banner_text: z.string().min(3).max(80),
-  tiktok_caption: z.string().min(5).max(400),
+  hook_banner_text: z.string().min(3).max(90),
+  tiktok_caption: z.string().min(5).max(500),
   hashtags: z.array(z.string().min(2)).min(3).max(12),
-  pinned_comment: z.string().min(5).max(300),
+  pinned_comment: z.string().min(5).max(350),
+  cold_open: ColdOpenSchema.nullable().optional(),
+  cover: CoverSpecSchema.nullable().optional(),
   privacy_blurs: z.array(PrivacyBlurSchema).optional(),
   sound_cues: z.array(SoundCueSchema).optional(),
 });
@@ -284,6 +306,8 @@ export const ExperimentRecordSchema = z.object({
   outputVideoPath: z.string(),
   copyTextPath: z.string(),
   contactSheetPath: z.string().nullable(),
+  coverImagePath: z.string().nullable().optional(),
+  language: LanguageCodeSchema.optional(),
   hookBannerText: z.string(),
   ctaTarget: z.string(),
   geminiModel: z.string(),

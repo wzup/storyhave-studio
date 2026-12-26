@@ -2,6 +2,7 @@ import { mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AppConfig } from "../config/env.js";
 import { generateAssSubtitles } from "../ffmpeg/assGenerator.js";
+import { renderCoverImage } from "../ffmpeg/coverGenerator.js";
 import {
   buildMasterVideoChain,
   generateEntropyParams,
@@ -33,6 +34,7 @@ export interface MasterRenderOptions {
 
 export interface MasterRenderOutput {
   outputVideoPath: string;
+  coverImagePath: string | null;
   assFilePath: string;
   bgmTrack: string | null;
   totalDurationTargetSec: number;
@@ -99,15 +101,39 @@ export async function runMasterRenderStage(
   );
 
   // 2. Generate Dual Safe-Zone ASS subtitle + opening Hook Banner script
+  const language = analysis.language ?? "en";
   const assContent = generateAssSubtitles({
     words: globalWords,
     hookBannerText: analysis.hook_banner_text,
     hookBannerDurationSec: Math.min(2.2, totalDurationTargetSec * 0.15),
-    fontName: "Montserrat ExtraBold",
+    language,
     wordsPerPhrase: 3,
   });
   const assFilePath = path.join(workDir, `${shortHash(assContent)}.ass`);
   await writeFile(assFilePath, assContent, "utf8");
+
+  // 2b. Render custom high-CTR 1080x1920 cover.png (localized for TikTok Search / Reels / Shorts)
+  const coverSpec = analysis.cover ?? {
+    headline: analysis.hook_banner_text,
+    highlight: "storyhave_bot",
+    cta_badge: "Telegram: storyhave_bot",
+    src_frame_time: analysis.cold_open
+      ? analysis.cold_open.src_start + 0.5
+      : options.ingest.cfrProbe.durationSec * 0.94,
+  };
+  const coverOutPath = path.join(path.dirname(outputVideoPath), "cover.png");
+  const coverImagePath = await renderCoverImage({
+    ffmpegPath: config.FFMPEG_PATH,
+    cfrVideoPath: options.ingest.cfrVideoPath,
+    videoDurationSec: options.ingest.cfrProbe.durationSec,
+    language,
+    cover: coverSpec,
+    outputPath: coverOutPath,
+    workDir,
+  }).catch((err) => {
+    console.warn(`  ⚠ Cover generation skipped: ${err instanceof Error ? err.message : err}`);
+    return null;
+  });
 
   // 3. Concatenate frame-exact audio & video segment lists
   const audioListPath = path.join(workDir, "audio_concat.txt");
@@ -134,15 +160,23 @@ export async function runMasterRenderStage(
 
   // 4. Audio Pre-Bus (highpass + voice compressor + optional time-mapped SFX/original bed + optional BGM ducking)
   const bgmTrackPath = await discoverBgmTrack(options.bgmPath);
+  const step1Frames = segments[0]?.plan.targetFrames ?? 0;
+  const coldOpenCutSec =
+    analysis.cold_open && step1Frames > 36
+      ? Math.min(step1Frames - 18, Math.max(24, Math.round((analysis.cold_open.duration_sec ?? 1.6) * 30))) /
+        30
+      : null;
+
   const soundBedPath =
-    analysis.sound_cues && analysis.sound_cues.length > 0
+    (analysis.sound_cues && analysis.sound_cues.length > 0) || coldOpenCutSec
       ? await buildSoundDesignBed({
           ffmpegPath: config.FFMPEG_PATH,
           rawAudioPath: options.ingest.rawAudioPath ?? null,
-          cues: analysis.sound_cues,
+          cues: analysis.sound_cues ?? [],
           plan: segments.map((s) => s.plan),
           totalDurationSec: totalDurationTargetSec,
           workDir,
+          coldOpenCutSec,
         })
       : null;
 
@@ -346,6 +380,7 @@ export async function runMasterRenderStage(
 
   return {
     outputVideoPath,
+    coverImagePath,
     assFilePath,
     bgmTrack: bgmTrackPath ? path.basename(bgmTrackPath) : null,
     totalDurationTargetSec,

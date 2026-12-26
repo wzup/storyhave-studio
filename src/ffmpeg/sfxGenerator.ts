@@ -142,15 +142,45 @@ async function renderTypingBurstWav(
   await writeFile(outPath, encodeStereoWav(mix));
 }
 
+/**
+ * Generates a smooth, airy transition whoosh (~240ms) for the Result-First Cold Open cut.
+ */
+function synthesizeWhoosh(): Float32Array {
+  const dur = 0.24;
+  const n = Math.floor(SAMPLE_RATE * dur);
+  const out = new Float32Array(n);
+  let lp1 = 0;
+  let lp2 = 0;
+
+  for (let i = 0; i < n; i++) {
+    const t = i / SAMPLE_RATE;
+    const progress = t / dur;
+    const env = Math.sin(Math.PI * progress) ** 1.6;
+    const raw = (Math.sin(i * 19.317 + i * i * 0.00013) * 43758.5453) % 1;
+    // Sweep low-pass cutoff upward then downward for a clean airy swoosh
+    const alpha = 0.04 + 0.24 * Math.sin(Math.PI * progress);
+    lp1 += alpha * (raw - lp1);
+    lp2 += alpha * (lp1 - lp2);
+    const body = Math.sin(2 * Math.PI * (140 + 260 * progress) * t) * 0.14;
+    out[i] = (lp2 * 0.9 + body) * env * 0.65;
+  }
+  return out;
+}
+
 export async function ensureSfxAssets(sfxDir = path.resolve("assets/sfx")): Promise<{
   copyPopPath: string;
+  whooshPath: string;
 }> {
   await mkdir(sfxDir, { recursive: true });
   const copyPopPath = path.join(sfxDir, "copy_pop.wav");
+  const whooshPath = path.join(sfxDir, "whoosh.wav");
   if (!(await fileExists(copyPopPath))) {
     await writeFile(copyPopPath, encodeStereoWav(synthesizeCopyPop()));
   }
-  return { copyPopPath };
+  if (!(await fileExists(whooshPath))) {
+    await writeFile(whooshPath, encodeStereoWav(synthesizeWhoosh()));
+  }
+  return { copyPopPath, whooshPath };
 }
 
 export interface BuildSoundBedOptions {
@@ -160,6 +190,8 @@ export interface BuildSoundBedOptions {
   plan: ElasticPlanStep[];
   totalDurationSec: number;
   workDir: string;
+  /** Optional timestamp (in output seconds) where Result-First cold open cuts to Step 1 */
+  coldOpenCutSec?: number | null;
 }
 
 /**
@@ -172,12 +204,13 @@ export interface BuildSoundBedOptions {
 export async function buildSoundDesignBed(
   options: BuildSoundBedOptions
 ): Promise<string | null> {
-  const { ffmpegPath, rawAudioPath, cues, plan, totalDurationSec, workDir } = options;
-  if (cues.length === 0) return null;
+  const { ffmpegPath, rawAudioPath, cues, plan, totalDurationSec, workDir, coldOpenCutSec } =
+    options;
+  if (cues.length === 0 && !coldOpenCutSec) return null;
 
   const sfxWorkDir = path.join(workDir, "sfx_clips");
   await mkdir(sfxWorkDir, { recursive: true });
-  const { copyPopPath } = await ensureSfxAssets();
+  const { copyPopPath, whooshPath } = await ensureSfxAssets();
 
   interface PreparedClip {
     filePath: string;
@@ -194,6 +227,14 @@ export async function buildSoundDesignBed(
 
   const prepared: PreparedClip[] = [];
   let clipIndex = 0;
+
+  if (coldOpenCutSec && coldOpenCutSec > 0.25 && coldOpenCutSec < totalDurationSec - 0.3) {
+    prepared.push({
+      filePath: whooshPath,
+      outTimeSec: Math.max(0, coldOpenCutSec - 0.12),
+      gainDb: -15,
+    });
+  }
 
   for (const cue of cues) {
     if (cue.kind === "raw_oneshot") {

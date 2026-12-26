@@ -39,10 +39,11 @@ function buildAnalysisPrompt(videoDurationSec: number, lintFeedback?: string): s
     ``,
     `COPYWRITING & CONVERSION HARD RULES:`,
     `1. PATTERN-INTERRUPT HOOK: Step 1 vo_line MUST open with a curiosity hook (never boring "First, open Telegram") and smoothly lead into opening Telegram. Pair with a 3-6 word scroll-stopping hook_banner_text.`,
-    `2. PACING BUDGET: Keep each step vo_line punchy (5-14 words; total script 65-85 words across all steps) so the final reel lands right at 24-30 seconds.`,
-    `3. SINGLE CTA ONLY: Focus 100% on searching "storyhave_bot" in Telegram. NEVER mention storyhave.com, NEVER write https:// or t.me/ URLs, and NEVER say "link in bio" (0-follower accounts cannot add bio links).`,
-    `4. ZERO SURVEILLANCE / MODERATION TRIGGERS: Strictly NEVER use any form of: stalk, spy, hack, creep, snoop, cyberstalk, surveillance. Frame around curiosity, privacy, free preview, and anonymous viewing.`,
-    `5. NATURAL UGC VOICE: Casual, helpful friend-sharing-a-tip tone. Avoid robotic marketing buzzwords.`,
+    `2. TIKTOK SEARCH SEO & SAVE-BAIT: Weave high-intent search phrases naturally into spoken VO, caption, and hashtags (e.g., "watch Instagram stories without showing up on seen list", "Instagram story viewer Telegram bot"), and include a soft save cue near the end ("Save this so you don't forget the name").`,
+    `3. PACING BUDGET: Keep each step vo_line punchy (5-14 words; total script 65-85 words across all steps) so the final reel lands right at 22-28 seconds.`,
+    `4. SINGLE CTA ONLY: Focus 100% on searching "storyhave_bot" in Telegram. NEVER mention storyhave.com, NEVER write https:// or t.me/ URLs, and NEVER say "link in bio" (0-follower accounts cannot add bio links).`,
+    `5. ZERO SURVEILLANCE / MODERATION TRIGGERS: Strictly NEVER use any form of: stalk, spy, hack, creep, snoop, cyberstalk, surveillance. Prefer calm privacy framing ("privately", "without showing up on their seen list") over "secretly".`,
+    `6. NATURAL UGC VOICE: Casual, helpful friend-sharing-a-tip tone. Avoid robotic marketing buzzwords.`,
   ];
 
   if (lintFeedback) {

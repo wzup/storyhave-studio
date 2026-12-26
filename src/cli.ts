@@ -3,10 +3,16 @@ import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { loadConfig } from "./config/env.js";
 import { verifyFfmpegCapabilities } from "./ffmpeg/runner.js";
-import { FramingModeSchema, type FramingMode } from "./schemas/pipeline.js";
+import {
+  FramingModeSchema,
+  LanguageCodeSchema,
+  type FramingMode,
+  type LanguageCode,
+} from "./schemas/pipeline.js";
 import { runAnalyzeStage } from "./stages/analyzeVideo.js";
 import { runElasticSyncStage } from "./stages/elasticSync.js";
 import { runIngestStage } from "./stages/ingestVideo.js";
+import { localizeAnalysis } from "./stages/localizeAnalysis.js";
 import { runMasterRenderStage } from "./stages/masterRender.js";
 import { runQaAndHandoffStage } from "./stages/qaAndHandoff.js";
 import { runSynthesizeStage } from "./stages/synthesizeVoice.js";
@@ -19,6 +25,7 @@ interface CliArgs {
   audio?: string;
   experimentId?: string;
   framing?: FramingMode;
+  lang: LanguageCode;
   bgm?: string;
   forceAnalyze: boolean;
   forceTts: boolean;
@@ -30,6 +37,7 @@ interface CliArgs {
 
 function parseCliArgs(argv: string[]): CliArgs {
   const args: CliArgs = {
+    lang: "en",
     forceAnalyze: false,
     forceTts: false,
     forceNormalize: false,
@@ -56,6 +64,9 @@ function parseCliArgs(argv: string[]): CliArgs {
         break;
       case "--framing":
         args.framing = FramingModeSchema.parse(argv[++i]);
+        break;
+      case "--lang":
+        args.lang = LanguageCodeSchema.parse(argv[++i]);
         break;
       case "--bgm":
         args.bgm = argv[++i];
@@ -88,7 +99,7 @@ function parseCliArgs(argv: string[]): CliArgs {
 
 function printHelp(): void {
   console.log(`
-storyhave-studio — Headless Short-Form Video Production Engine (Phase 1)
+storyhave-studio — Headless Short-Form Video Production Engine
 
 Usage:
   npm run reel1 -- [options]
@@ -97,10 +108,11 @@ Options:
   --input, -i <path>         Raw iPhone screen recording (.MOV/.mp4). Defaults to largest video in assets/input/
   --script <path.json>       Use a pre-written or edited analysis JSON (skips Gemini API call)
   --audio <path.mp3|wav>     Use a pre-recorded voiceover file (aligned via gemini-transcribe-1)
-  --framing <mode>           framed (default: zero UI crop over dark blur) | smart-crop
+  --framing <mode>           framed | active-roi-zoom | smart-crop
+  --lang <code>              Output language: en (default) | es | ar | pt
   --bgm <path|none>          Explicit background track path, or "none" to disable assets/bgm auto-pick
   --experiment-id <id>       Custom experiment ID (default: auto R001_TG_TUTORIAL_Vxx)
-  --force-analyze            Bypass disk cache and re-run Gemini multimodal analysis
+  --force-analyze            Bypass disk cache and re-run Gemini analysis / localization
   --force-tts                Bypass per-step TTS cache and re-synthesize audio
   --force-normalize          Re-run Stage 0 CFR normalization & Gemini proxy generation
   --no-telegram              Skip Telegram mobile handoff even if credentials are set
@@ -147,11 +159,13 @@ async function main(): Promise<void> {
 
   const inputPath = args.input ? path.resolve(args.input) : await resolveDefaultInput();
   const framingMode: FramingMode = args.framing ?? config.VIDEO_FRAMING_MODE;
-  const experimentId = args.experimentId ?? (await nextExperimentId("R001_TG_TUTORIAL"));
+  const idPrefix =
+    args.lang === "en" ? "R001_TG_TUTORIAL" : `R001_TG_TUTORIAL_${args.lang.toUpperCase()}`;
+  const experimentId = args.experimentId ?? (await nextExperimentId(idPrefix));
 
   console.log(`🎬 Experiment: ${experimentId}`);
   console.log(`📹 Input:      ${path.relative(process.cwd(), inputPath)}`);
-  console.log(`🖼️  Framing:    ${framingMode}`);
+  console.log(`🖼️  Framing:    ${framingMode} | 🌐 Language: ${args.lang}`);
 
   // Stage 0: Ingest & CFR Normalization
   console.log("\n[Stage 0] Ingesting & normalizing to 30fps CFR SDR...");
@@ -164,19 +178,37 @@ async function main(): Promise<void> {
     `  ✓ ${ingest.cached ? "Cache hit" : "Normalized"} | Raw ${ingest.rawProbe.width}x${ingest.rawProbe.height} (${ingest.rawProbe.avgFrameRate.toFixed(1)}fps${ingest.rawProbe.isVfr ? " VFR" : ""}) -> CFR 30fps (${ingest.cfrProbe.durationSec.toFixed(2)}s)`
   );
 
-  // Stage 1: Multimodal Analysis & Scripting
+  // Stage 1: Multimodal Analysis & Scripting (+ Optional Localization)
   console.log("\n[Stage 1] Detecting workflow steps & generating TikTok-safe copy...");
-  const { analysis, cached: analysisCached, modelUsed, lintWarnings } = await runAnalyzeStage({
-    ingest,
-    config,
-    costTracker,
-    forceAnalyze: args.forceAnalyze,
-    scriptOverridePath: args.script,
-  });
+  const { analysis: baseAnalysis, cached: analysisCached, modelUsed, lintWarnings } =
+    await runAnalyzeStage({
+      ingest,
+      config,
+      costTracker,
+      forceAnalyze: args.forceAnalyze,
+      scriptOverridePath: args.script,
+    });
   console.log(
-    `  ✓ ${analysisCached ? "Loaded cached/override" : `Analyzed via ${modelUsed}`} | ${analysis.steps.length} steps | Hook: "${analysis.hook_banner_text}"`
+    `  ✓ ${analysisCached ? "Loaded cached/override" : `Analyzed via ${modelUsed}`} | ${baseAnalysis.steps.length} steps | Hook: "${baseAnalysis.hook_banner_text}"`
   );
   for (const w of lintWarnings) console.warn(`  ⚠ ${w}`);
+
+  let analysis = baseAnalysis;
+  if (args.lang !== "en") {
+    console.log(`\n[Stage 1b] Localizing script, SEO tags & custom cover into "${args.lang}"...`);
+    const localized = await localizeAnalysis({
+      baseAnalysis,
+      inputHash: ingest.inputHash,
+      targetLanguage: args.lang,
+      config,
+      costTracker,
+      forceLocalize: args.forceAnalyze,
+    });
+    analysis = localized.analysis;
+    console.log(
+      `  ✓ ${localized.cached ? "Loaded cached localization" : "Localized via Gemini"} | Hook: "${analysis.hook_banner_text}"`
+    );
+  }
 
   // Stage 2: Expressive TTS & Exact Word Timestamps
   console.log("\n[Stage 2] Synthesizing expressive voiceover & word timestamps...");
@@ -200,17 +232,24 @@ async function main(): Promise<void> {
     analysis,
     synthesizedSteps: synthesized,
     ingest,
+    framingMode,
     config,
   });
   for (const seg of segments) {
+    const extras = [
+      seg.step === 1 && analysis.cold_open ? "cold-open" : null,
+      framingMode === "active-roi-zoom" ? "roi-zoom" : null,
+    ]
+      .filter(Boolean)
+      .join(",");
     console.log(
-      `  • Step ${seg.step} [${seg.plan.mode}] ${seg.plan.rawVideoDurationSec.toFixed(2)}s -> ${seg.plan.targetDurationSec.toFixed(2)}s (${seg.plan.targetFrames}f, R=${seg.plan.speedRatio.toFixed(2)}x)`
+      `  • Step ${seg.step} [${seg.plan.mode}${extras ? `:${extras}` : ""}] ${seg.plan.rawVideoDurationSec.toFixed(2)}s -> ${seg.plan.targetDurationSec.toFixed(2)}s (${seg.plan.targetFrames}f, R=${seg.plan.speedRatio.toFixed(2)}x)`
     );
     for (const w of seg.plan.warnings) console.warn(`    ⚠ ${w}`);
   }
 
-  // Stage 4: Single-Pass Master Render, ASS Safe-Zone Captions, -14 LUFS & Entropy
-  console.log("\n[Stage 4] Mastering 1080x1920 30fps reel + ASS captions + -14 LUFS audio...");
+  // Stage 4: Single-Pass Master Render, ASS Safe-Zone Captions, Cover, -14 LUFS & Entropy
+  console.log("\n[Stage 4] Mastering 1080x1920 30fps reel + custom cover + ASS captions + -14 LUFS audio...");
   const outputDir = path.resolve("output_ready", experimentId);
   const outputVideoPath = path.join(outputDir, `${experimentId}.mp4`);
   const bgmOpt = args.bgm === "none" ? null : args.bgm;
@@ -229,6 +268,9 @@ async function main(): Promise<void> {
   console.log(
     `  ✓ Rendered ${path.relative(process.cwd(), mastered.outputVideoPath)} (BGM: ${mastered.bgmTrack ?? "none — ready for native TikTok sound"})`
   );
+  if (mastered.coverImagePath) {
+    console.log(`  🖼️  Custom Cover: ${path.relative(process.cwd(), mastered.coverImagePath)}`);
+  }
 
   // Stage 5: Automated QA Gate, Telemetry & Telegram Handoff
   console.log("\n[Stage 5] Running automated QA gate, ledger update & handoff...");
@@ -239,6 +281,7 @@ async function main(): Promise<void> {
     ingest,
     analysis,
     outputVideoPath,
+    coverImagePath: mastered.coverImagePath,
     framingMode,
     bgmTrack: mastered.bgmTrack,
     cost,

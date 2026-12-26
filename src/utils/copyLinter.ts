@@ -19,13 +19,16 @@ export interface CopyLintReport {
  * or violate 0-follower conversion constraints.
  */
 const BANNED_SURVEILLANCE_PATTERNS: Array<{ label: string; regex: RegExp }> = [
-  { label: "stalk*", regex: /\bstalk(?:s|ed|er|ers|ing)?\b/gi },
+  { label: "stalk*", regex: /\bstalk(?:s|ed|er|ers|ing|ear|eando)?\b/gi },
   { label: "spy*", regex: /\bsp(?:y|ies|ied|ying|yware)\b/gi },
-  { label: "hack*", regex: /\bhack(?:s|ed|er|ers|ing)?\b/gi },
+  { label: "hack*", regex: /\bhack(?:s|ed|er|ers|ing|ear|eando)?\b/gi },
   { label: "creep*", regex: /\bcreep(?:s|ed|y|ier|iest|ing|er|ers)?\b/gi },
   { label: "snoop*", regex: /\bsnoop(?:s|ed|er|ers|ing)?\b/gi },
   { label: "cyberstalk*", regex: /\bcyberstalk(?:s|ed|er|ing)?\b/gi },
   { label: "surveillance", regex: /\bsurveillance\b/gi },
+  { label: "espiar* (ES/PT)", regex: /\bespi(?:ar|ando|onar|onando|a|as)\b/gi },
+  { label: "acosar* (ES)", regex: /\bacos(?:ar|o|ando)\b/gi },
+  { label: "تجسس / اختراق (AR)", regex: /تجسس|اختراق|هكر/g },
 ];
 
 const OFF_PLATFORM_SPAM_PATTERNS: Array<{ label: string; regex: RegExp }> = [

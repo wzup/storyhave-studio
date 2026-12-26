@@ -59,7 +59,8 @@ export function buildFramingFilter(
     return `[${inLabel}]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920:(iw-1080)/2:(ih-1920)*0.38,setsar=1[${outLabel}]`;
   }
 
-  // Default "framed" mode: blurred dimmed backdrop + full-height razor-sharp phone screen
+  // Both "framed" and "active-roi-zoom" (where ROI zoom happens per-step in Stage 3)
+  // wrap the razor-sharp phone screen over a blurred dimmed 1080x1920 backdrop.
   return [
     `[${inLabel}]split=2[_bg][_fg]`,
     `[_bg]scale=1080:1920:force_original_aspect_ratio=increase:flags=bilinear,crop=1080:1920,boxblur=24:6,eq=brightness=-0.22:saturation=0.82[_bg_blur]`,

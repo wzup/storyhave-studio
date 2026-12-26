@@ -3,7 +3,11 @@ import path from "node:path";
 import { requireEnvKey, type AppConfig } from "../config/env.js";
 import { detectEdgeSilence, probeAudioDuration, runFfmpeg } from "../ffmpeg/runner.js";
 import { GeminiTranscribeAligner } from "../providers/alignment/geminiTranscribe.js";
-import { createTtsProvider } from "../providers/tts/index.js";
+import {
+  createFishFallbackProvider,
+  createTtsProvider,
+  isTtsQuotaOrPaymentError,
+} from "../providers/tts/index.js";
 import {
   applyTokenLock,
   prepareTtsText,
@@ -220,7 +224,10 @@ export async function runSynthesizeStage(
     return slicePreRecordedAudio(preRecordedAudioPath, analysis, config, costTracker, ttsCacheDir);
   }
 
-  const provider = createTtsProvider(config);
+  const language = analysis.language ?? "en";
+  let provider = createTtsProvider(config, language);
+  const fallbackProvider =
+    provider.name === "elevenlabs" ? createFishFallbackProvider(config) : null;
   const preparedLines = analysis.steps.map((s) => prepareTtsText(s.vo_line));
   const sessionSeed = 4217; // Consistent seed keeps tone/energy steady across all 7 steps
   const results: SynthesizedStep[] = [];
@@ -231,19 +238,23 @@ export async function runSynthesizeStage(
     const previousText = i > 0 ? preparedLines[i - 1] : undefined;
     const nextText = i < preparedLines.length - 1 ? preparedLines[i + 1] : undefined;
 
-    const cacheKey = shortHash(
-      JSON.stringify({
-        voice: provider.voiceCacheKey,
-        ttsText,
-        displayText: step.vo_line,
-        previousText: previousText ?? "",
-        nextText: nextText ?? "",
-        seed: sessionSeed,
-      }),
-      16
-    );
-    const metaPath = path.join(ttsCacheDir, `step_${step.step}_${cacheKey}.json`);
-    const wavPath = path.join(ttsCacheDir, `step_${step.step}_${cacheKey}.wav`);
+    const makeCacheKey = (voiceKey: string) =>
+      shortHash(
+        JSON.stringify({
+          voice: voiceKey,
+          language,
+          ttsText,
+          displayText: step.vo_line,
+          previousText: previousText ?? "",
+          nextText: nextText ?? "",
+          seed: sessionSeed,
+        }),
+        16
+      );
+
+    let cacheKey = makeCacheKey(provider.voiceCacheKey);
+    let metaPath = path.join(ttsCacheDir, `step_${step.step}_${cacheKey}.json`);
+    let wavPath = path.join(ttsCacheDir, `step_${step.step}_${cacheKey}.wav`);
 
     if (!forceTts && (await fileExists(metaPath)) && (await fileExists(wavPath))) {
       const cached = SynthesizedStepSchema.parse(JSON.parse(await readFile(metaPath, "utf8")));
@@ -251,13 +262,42 @@ export async function runSynthesizeStage(
       continue;
     }
 
-    const synth = await provider.synthesize({
-      ttsText,
-      displayText: step.vo_line,
-      previousText,
-      nextText,
-      seed: sessionSeed,
-    });
+    let synth;
+    try {
+      synth = await provider.synthesize({
+        ttsText,
+        displayText: step.vo_line,
+        previousText,
+        nextText,
+        seed: sessionSeed,
+      });
+    } catch (err) {
+      if (fallbackProvider && provider.name === "elevenlabs" && isTtsQuotaOrPaymentError(err)) {
+        console.warn(
+          `  ⚠ ElevenLabs free quota/billing limit reached — automatically switching to Fish Audio + gemini-transcribe-1 alignment.`
+        );
+        provider = fallbackProvider;
+        cacheKey = makeCacheKey(provider.voiceCacheKey);
+        metaPath = path.join(ttsCacheDir, `step_${step.step}_${cacheKey}.json`);
+        wavPath = path.join(ttsCacheDir, `step_${step.step}_${cacheKey}.wav`);
+
+        if (!forceTts && (await fileExists(metaPath)) && (await fileExists(wavPath))) {
+          const cached = SynthesizedStepSchema.parse(JSON.parse(await readFile(metaPath, "utf8")));
+          results.push({ ...cached, cached: true, charsBilled: 0 });
+          continue;
+        }
+
+        synth = await provider.synthesize({
+          ttsText,
+          displayText: step.vo_line,
+          previousText,
+          nextText,
+          seed: sessionSeed,
+        });
+      } else {
+        throw err;
+      }
+    }
     costTracker.recordTtsUsage(provider.name, synth.charsBilled);
 
     const rawAudioPath = path.join(ttsCacheDir, `step_${step.step}_${cacheKey}_raw.${synth.format}`);
