@@ -11,9 +11,9 @@ This document captures the architecture, non-negotiable constraints, verified te
 1. **Zero Manual Video Editing:** Fully headless CLI from raw input to upload-ready `1080x1920` `.mp4` + `copy.txt` + `qa_grid.png` + optional private Telegram mobile handoff. The operator uploads manually from mobile to attach native TikTok trending sounds (leave `assets/bgm/` empty when native TikTok audio will be added).
 2. **Ultra-Low Unit Cost (`$0.003–$0.15` / reel):** Pay-as-you-go APIs only (no `$30+`/mo SaaS subscriptions). Rely on step-level disk caching in `cache/` so visual, caption, framing, and SFX iterations cost `$0.00`.
 3. **Zero Censorship + TikTok-Safe Copy:**
-   - Strictly **ban** surveillance/hacking stems (`stalk*`, `spy*`, `hack*`, `creep*`, `snoop*`, `cyberstalk*`, `surveillance`).
+   - Strictly **ban** surveillance/hacking stems across EN/ES/PT/AR (`stalk*`, `spy*`, `hack*`, `creep*`, `snoop*`, `cyberstalk*`, `surveillance`, `espiar*`, `acosar*`, `تجسس`, `اختراق`).
    - Prefer calm privacy framing (**`"privately"`**, **`"without showing up on their seen list"`**) over `"secretly"`.
-   - Enforced automatically by [`src/utils/copyLinter.ts`](src/utils/copyLinter.ts) with an automatic retry loop in Stage 1.
+   - Enforced automatically by [`src/utils/copyLinter.ts`](src/utils/copyLinter.ts) with an automatic retry loop in Stage 1 and Stage 1b.
 4. **0-Follower Conversion Rules:**
    - **Single CTA per reel:** Never split memory between `storyhave.com` and `storyhave_bot` in the same video.
    - **Never say `"link in bio"`:** 0-follower Personal TikTok accounts cannot add clickable bio links (and Business accounts lose commercial trending sounds).
@@ -28,7 +28,7 @@ This document captures the architecture, non-negotiable constraints, verified te
 - **Runtime:** Node.js `>= 20` (ESM `"type": "module"`, strict TypeScript via `tsx`, Vitest unit tests).
 - **FFmpeg Requirements:** Requires native `ffmpeg` and `ffprobe` compiled with **`libass`, `fontconfig`, `freetype`, `harfbuzz`, `libzimg` (`zscale`), and `libx264`**.
   - On this macOS `x86_64` workstation, standalone FFmpeg 9.1 + FFprobe binaries live in `/Users/rez/.local/bin` (Homebrew is not required; avoid `ffmpeg-static` npm builds which typically omit `libass`).
-  - Always bundle fonts in `assets/fonts/` (`Montserrat-ExtraBold.ttf`) and pass `fontsdir='assets/fonts'` to FFmpeg's `ass=` filter for deterministic typography across machines.
+  - Always bundle fonts in `assets/fonts/` (`Montserrat-ExtraBold.ttf` for EN/ES/PT, `Tajawal-ExtraBold.ttf` for AR) and pass `fontsdir='assets/fonts'` to FFmpeg's `ass=` filter for deterministic typography across machines.
 - **Public GitHub Repo Hygiene (`git@github.com:wzup/storyhave-studio.git`):**
   - Git identity for this repo: `StoryHave <hello@storyhave.com>`. Push via SSH (`origin` = `git@github.com:wzup/storyhave-studio.git`).
   - **Public repo warning:** `.env`, `cache/`, `output_ready/`, `assets/input/*`, `assets/bgm/*`, `assets/sfx/*`, and `data/*.json` MUST remain `.gitignore`d. Always inspect `git diff --cached` before committing/pushing to guarantee zero secrets or personal recordings ever enter Git history.
@@ -51,6 +51,7 @@ The Phase 1 orchestrator runs **6 deterministic stages** (`Stage 0` → `Stage 5
 - **Resilience:** Default to `gemini-4-hydrogen` with automatic exponential backoff retries on transient `503/429` spikes and automatic fallback to `gemini-3.5-flash-lite` (`GEMINI_FALLBACK_MODEL`).
 - **Video Processing Config:** Always pass `processing: { type: "static", fps: 2, content_layers: ["frames"] }` and `resolution: "medium"`, poll `ai.files.get()` until `state === "ACTIVE"`, enforce structured JSON via `response_format` + Zod (`AnalysisResultSchema`), sanitize step bounds via `sanitizeTimeline()`, run `lintAnalysisCopy()`, and delete uploaded remote files in `finally`.
 - **Operator Overrides:** Cached at `cache/<hash>_analysis.json` (bypass with `--force-analyze`, or supply custom/edited JSON via `--script <path>`).
+- **Stage 1b — Multilingual Localization ([`src/stages/localizeAnalysis.ts`](src/stages/localizeAnalysis.ts)):** When `--lang es|ar|pt` is passed, translates `vo_line`, `hook_banner_text`, `cover`, `tiktok_caption`, `hashtags`, and `pinned_comment` via Gemini with native TikTok Search SEO phrases while preserving exact `vid_start`, `vid_end`, `focus_box`, `privacy_blurs`, and `sound_cues`. Cached at `cache/<hash>_analysis_<lang>.json` (always verify `#` prefixes on generated hashtags).
 
 ### Stage 2 — Segmented Expressive TTS & Exact Word Timestamps ([`src/stages/synthesizeVoice.ts`](src/stages/synthesizeVoice.ts), [`src/providers/tts/`](src/providers/tts/))
 - **Critical Timestamp-Trim Invariant:** **Never** run destructive FFmpeg `silenceremove` after receiving ElevenLabs timestamps — stripping leading silence shifts audio earlier and permanently lags captions. Always trim using known `trimStart`/`trimEnd` via `atrim` and subtract `trimStart` from every word via `shiftWordTimestamps()`.
@@ -73,10 +74,11 @@ The Phase 1 orchestrator runs **6 deterministic stages** (`Stage 0` → `Stage 5
 ### Stage 4 — Mastering, Dual Safe-Zone ASS & Sound Design ([`src/stages/masterRender.ts`](src/stages/masterRender.ts), [`src/ffmpeg/`](src/ffmpeg/))
 - **Framing (`VIDEO_FRAMING_MODE`):**
   - Default **`framed`**: full-height iPhone recording centered over a dark blurred `1080x1920` backdrop. Never blindly center-crop `9:19.5` iPhone captures to `9:16` — it slices off ~18% vertically (deleting Telegram's top search bar and bottom Start/Message controls).
-  - **`active-roi-zoom` (Phase 1.5A):** Smooth subpixel `1.0x → 1.24x` zoom-in/out centered on each step's normalized `focus_box` inside the `framed` layout, paired with optional **Result-First Cold Open (`cold_open`)** splicing ~`1.6s` of the visual climax at `t = 0.00s` (with soft transition whoosh) to eliminate `0:01` blank-screen drop-offs.
+  - **`active-roi-zoom` (Phase 1.5A):** Smooth subpixel `1.0x → 1.24x` zoom-in/out centered on each step's normalized `focus_box` inside the `framed` layout. Supports optional **Result-First Cold Open (`cold_open`)** splicing ~`1.6s` of a payoff clip at `t = 0.00s` (with soft transition whoosh) — **use with caution** (see Section 4 moderation rule: never cold-open on swimwear/shirtless/face-heavy frames!).
   - Optional `--framing smart-crop` (38% upward-biased crop).
 - **Custom High-CTR Cover Image ([`src/ffmpeg/coverGenerator.ts`](src/ffmpeg/coverGenerator.ts)):**
-  - Automatically renders `output_ready/<experiment_id>/cover.png` (`1080x1920`, centered inside TikTok's 3:4 Search/Profile grid safe zone) over the climax frame at `$0.00` cost, localized per language (`Montserrat ExtraBold` for EN/ES/PT, `Tajawal ExtraBold` for AR) and delivered to Telegram via `sendPhoto`.
+  - Renders `output_ready/<experiment_id>/cover.png` (`1080x1920`, centered inside TikTok's 3:4 Search/Profile grid safe zone) at `$0.00` cost, localized per language (`Montserrat ExtraBold` for EN/ES/PT, `Tajawal ExtraBold` for AR, auto-scaling font size on long headlines) and delivered to Telegram via `sendPhoto`.
+  - Skip cover rendering and Telegram photo delivery by passing `--no-cover` or setting `"cover": null` in the analysis JSON. When generating covers, pick a clean UI/brand frame (`src_frame_time: 9.0` StoryHave bot card) rather than skin/face-heavy frames.
 - **ASS Dual Safe Zones & Multilingual Shaping ([`src/ffmpeg/assGenerator.ts`](src/ffmpeg/assGenerator.ts)):**
   - Always declare `PlayResX: 1080` and `PlayResY: 1920` (omitting them makes `libass` default to `384x288` and scale margins ~5x).
   - **Critical Arabic RTL invariant:** Always set `Spacing = 0` on Arabic ASS styles (`HookBanner`, `Headline`, `Highlight`, `Caption`) and render Arabic phrases as uninterrupted runs — any non-zero `Spacing` disables HarfBuzz cursive joining and breaks Arabic letters apart.
@@ -93,33 +95,81 @@ The Phase 1 orchestrator runs **6 deterministic stages** (`Stage 0` → `Stage 5
 - Fails the build if: resolution `!= 1080x1920`, fps `!= 30`, `pix_fmt != yuv420p`, duration outside `[15s, 38s]`, `mean_volume < -25 dB`, continuous black `> 2.0s`, or size `> 48 MB` (Telegram Bot API 50 MB cap).
 - Generates `output_ready/<experiment_id>/qa_grid.png` (3x3 visual contact sheet). **Always visually inspect `qa_grid.png`** after changing framing, fonts, captions, or privacy blurs!
 - Atomically appends telemetry + exact API cost breakdown to `data/experiments.json`.
-- Pushes `.mp4` (`width`, `height`, `duration`, `supports_streaming=true`) + HTML `<code>` 1-tap mobile copy blocks to the operator's private Telegram chat when `TELEGRAM_BOT_TOKEN` & `TELEGRAM_CHAT_ID` are set.
+- Pushes `.mp4` (`width`, `height`, `duration`, `supports_streaming=true`) + optional `cover.png` (`sendPhoto`) + HTML `<code>` 1-tap mobile copy blocks to the operator's private Telegram chat when `TELEGRAM_BOT_TOKEN` & `TELEGRAM_CHAT_ID` are set.
 
 ---
 
-## 4. Phase 2 Extension Seams (Scaffolded — Keep Clean)
+## 4. Live Production Learnings (TikTok Moderation, Search SEO & Distribution)
+
+Empirical lessons validated from live TikTok Studio analytics on Reel #1 (`R001_TG_TUTORIAL_V02` → `V04`, `PT_V02`, `AR_V02`):
+
+1. **First-Frame & Cover Moderation Rule (Avoid 0-View Holds):**
+   - Opening `t = 0.00s` (via `cold_open`) or rendering `cover.png` over a swimwear/shirtless/face-heavy Instagram story frame (`t=35.6s–37.3s`) triggered an instant TikTok automated review hold (`0` views in the first 10 minutes on `V03`), whereas opening cleanly on the Telegram UI (`V02`/`V04`/`PT_V02`) cleared moderation cleanly.
+   - Always keep Frame 0 and cover backgrounds clean UI/product frames (e.g., Telegram search screen or the StoryHave 3D IG logo bot card at `t=9.0s`), and avoid uploading near-duplicate cuts on the same TikTok account without setting prior duplicates to **Only Me**.
+2. **TikTok Search SEO & Multilingual Demand (`35%` of Reel #1 Traffic):**
+   - Reel #1 (`V02`) achieved `178` views, `5.3s` avg watch (`22%`), `8.12%` full completion, and **`3` new `@storyhave_bot` `/start` users (`~21%` full-watcher conversion / `1.84%` overall)** — proving strong product demand once viewers watch past `0:02`.
+   - Over one-third of views came from high-intent TikTok Search (`instagram private viewer telegram`, `como ver historias de instagram...`, Arabic `تطبيق يخليك...`), validating both Search SEO copy + multilingual (`es`, `ar`, `pt`) localization.
+3. **Geo Skew on New Accounts:**
+   - Local posting skewed FYP distribution to the posting device's region (`60.2%` Sri Lanka), while global Tier-1/LATAM/MENA traffic arrived via Search. Prioritize Search SEO keywords, cross-posting to IG Reels & YouTube Shorts, and testing a zero-friction `storyhave.com` Safari web-funnel reel (`Reel #2`).
+
+---
+
+## 5. Phase 2 Extension Seams (Scaffolded — Keep Clean)
 
 Do **not** couple Phase 1 stages to Python workers; extend via existing typed interfaces in [`src/providers/future/`](src/providers/future/):
-- [`avatarWorker.ts`](src/providers/future/avatarWorker.ts) + [`workers/python-avatars/CONTRACT.md`](workers/python-avatars/CONTRACT.md): Modal L4 GPU HTTP workers (MuseTalk 1.5 / LatentSync 1.6).
+- [`avatarWorker.ts`](src/providers/future/avatarWorker.ts) + [`workers/python-avatars/CONTRACT.md`](workers/python-avatars/CONTRACT.md): Modal L4 GPU HTTP workers (MuseTalk 1.5 / LatentSync 1.6 — deferred until Phase 1.5 hooks validate `>= 60%` 2s retention and `1k–5k+` views).
 - [`demoRenderer.ts`](src/providers/future/demoRenderer.ts): Interchangeable B-roll sources (real phone screen recordings, filmed phone-in-hand B-roll, or Playwright/Remotion demos).
 - [`layoutCompositor.ts`](src/providers/future/layoutCompositor.ts): Multi-layer layouts (`framed`, `smart-crop`, `active_roi_zoom`, `pip_avatar_bottom_right`, `split_screen_50_50`).
 
 ---
 
-## 5. Common Commands & Iteration Workflows
+## 6. CLI Reference (`src/cli.ts`) & Common Commands
+
+The entire pipeline runs through `npm run reel1` (executing [`src/cli.ts`](src/cli.ts)). When passing flags through `npm run`, include a standalone `--` before the flags (`npm run reel1 -- <flags>`).
+
+### Implemented CLI Flags
+
+| Flag | Values / Default | Behavior |
+| :--- | :--- | :--- |
+| `--input`, `-i` | File path *(default: largest non-empty video in `assets/input/`)* | Selects the raw `.MOV`/`.mp4` screen recording to process. |
+| `--lang` | `en` *(default)*, `es`, `ar`, `pt` | Localizes VO, captions, cover, caption/hashtags, and pinned comment into target language (reuses cached timings, blurs, and sound cues). |
+| `--framing` | `framed` *(default from `.env`)*, `active-roi-zoom`, `smart-crop` | Sets video framing mode: blurred backdrop (`framed`), active UI zoom-ins inside blurred backdrop (`active-roi-zoom`), or edge-to-edge vertical crop (`smart-crop`). |
+| `--experiment-id` | String *(default: auto `R001_TG_TUTORIAL[_LANG]_Vxx`)* | Overrides output folder (`output_ready/<id>/`), `.mp4` filename, and ledger key in `data/experiments.json`. |
+| `--script` | Path to `.json` file | Uses an explicit/edited analysis JSON instead of calling Gemini (`$0` Gemini cost). |
+| `--audio` | Path to `.mp3`/`.wav` file | Uses a pre-recorded voiceover file (word-aligned automatically via `gemini-transcribe-1`). |
+| `--bgm` | Audio file path or `none` | Forces a specific BGM track, or `none` to disable auto-picking from `assets/bgm/`. |
+| `--force-analyze` | Boolean flag | Bypasses `cache/<hash>_analysis*.json` and calls Gemini fresh for analysis/localization. |
+| `--force-tts` | Boolean flag | Bypasses `cache/tts/` and re-synthesizes every voice step. |
+| `--force-normalize` | Boolean flag | Re-runs Stage 0 (CFR normalization, Gemini proxy, and raw audio extraction). |
+| `--no-telegram` | Boolean flag | Skips Telegram handoff (`sendVideo`/`sendPhoto`/`sendMessage`), writing local outputs only. |
+| `--no-cover` | Boolean flag | Skips custom `cover.png` generation and Telegram cover photo delivery. |
+| `--dry-run` | Boolean flag | Offline `$0` FFmpeg/QA test using synthetic audio tones (skips Gemini/TTS/Telegram; pair with `--script`). |
+| `--help`, `-h` | Boolean flag | Prints CLI usage summary and exits. |
+
+### Common Workflows
 
 ```bash
-# Typecheck and run all deterministic unit tests (elasticSolver, copyLinter, ttsAndAss, timeMap)
+# Typecheck, build, and run all deterministic unit tests (21 tests across 5 suites)
 npm run typecheck
 npm test
+npm run build
 
-# Run full Reel #1 pipeline (auto-picks largest non-empty video in assets/input/)
+# Default English run (auto-picks largest non-empty video in assets/input/)
 npm run reel1
 
-# Iterate on copy, privacy_blurs, or sound_cues at $0 Gemini cost
-# Edit cache/<input_hash>_analysis.json (or pass --script path.json), then:
-npm run reel1
+# Active-zone smart zooms in English, Spanish, Arabic, or Portuguese (with or without cover)
+npm run reel1 -- --framing active-roi-zoom
+npm run reel1 -- --lang es --framing active-roi-zoom --no-cover
+npm run reel1 -- --lang ar --framing active-roi-zoom --no-cover
+npm run reel1 -- --lang pt --framing active-roi-zoom --no-cover
 
-# Offline $0 end-to-end FFmpeg/QA smoke test (synthetic audio, skips Gemini/TTS/Telegram)
+# Iterate on copy, privacy_blurs, sound_cues, or cold_open at $0 Gemini cost
+# Edit cache/<input_hash>_analysis[_lang].json (or pass --script path.json), then re-run:
+npm run reel1 -- --framing active-roi-zoom --no-cover
+
+# Process a new recording (e.g. Reel #2 Safari web funnel) locally before Telegram handoff
+npm run reel1 -- --input assets/input/safari_reel2.MOV --framing active-roi-zoom --experiment-id R002_WEB_SAFARI_V01 --no-telegram
+
+# Offline $0 end-to-end FFmpeg/QA smoke test
 npm run reel1 -- --script path/to/script.json --dry-run --experiment-id SMOKE_TEST_V01
 ```
