@@ -30,6 +30,7 @@ export interface MasterRenderOptions {
   config: AppConfig;
   outputVideoPath: string;
   bgmPath?: string | null;
+  skipCover?: boolean;
 }
 
 export interface MasterRenderOutput {
@@ -112,28 +113,31 @@ export async function runMasterRenderStage(
   const assFilePath = path.join(workDir, `${shortHash(assContent)}.ass`);
   await writeFile(assFilePath, assContent, "utf8");
 
-  // 2b. Render custom high-CTR 1080x1920 cover.png (localized for TikTok Search / Reels / Shorts)
-  const coverSpec = analysis.cover ?? {
-    headline: analysis.hook_banner_text,
-    highlight: "storyhave_bot",
-    cta_badge: "Telegram: storyhave_bot",
-    src_frame_time: analysis.cold_open
-      ? analysis.cold_open.src_start + 0.5
-      : options.ingest.cfrProbe.durationSec * 0.94,
-  };
-  const coverOutPath = path.join(path.dirname(outputVideoPath), "cover.png");
-  const coverImagePath = await renderCoverImage({
-    ffmpegPath: config.FFMPEG_PATH,
-    cfrVideoPath: options.ingest.cfrVideoPath,
-    videoDurationSec: options.ingest.cfrProbe.durationSec,
-    language,
-    cover: coverSpec,
-    outputPath: coverOutPath,
-    workDir,
-  }).catch((err) => {
-    console.warn(`  ⚠ Cover generation skipped: ${err instanceof Error ? err.message : err}`);
-    return null;
-  });
+  // 2b. Render custom high-CTR 1080x1920 cover.png (unless skipped or cover explicitly null)
+  let coverImagePath: string | null = null;
+  if (!options.skipCover && analysis.cover !== null) {
+    const coverSpec = analysis.cover ?? {
+      headline: analysis.hook_banner_text,
+      highlight: "storyhave_bot",
+      cta_badge: "Telegram: storyhave_bot",
+      src_frame_time: analysis.cold_open
+        ? analysis.cold_open.src_start + 0.5
+        : options.ingest.cfrProbe.durationSec * 0.94,
+    };
+    const coverOutPath = path.join(path.dirname(outputVideoPath), "cover.png");
+    coverImagePath = await renderCoverImage({
+      ffmpegPath: config.FFMPEG_PATH,
+      cfrVideoPath: options.ingest.cfrVideoPath,
+      videoDurationSec: options.ingest.cfrProbe.durationSec,
+      language,
+      cover: coverSpec,
+      outputPath: coverOutPath,
+      workDir,
+    }).catch((err) => {
+      console.warn(`  ⚠ Cover generation skipped: ${err instanceof Error ? err.message : err}`);
+      return null;
+    });
+  }
 
   // 3. Concatenate frame-exact audio & video segment lists
   const audioListPath = path.join(workDir, "audio_concat.txt");

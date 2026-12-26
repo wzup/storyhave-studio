@@ -31,6 +31,7 @@ interface CliArgs {
   forceTts: boolean;
   forceNormalize: boolean;
   noTelegram: boolean;
+  noCover: boolean;
   dryRun: boolean;
   help: boolean;
 }
@@ -42,6 +43,7 @@ function parseCliArgs(argv: string[]): CliArgs {
     forceTts: false,
     forceNormalize: false,
     noTelegram: false,
+    noCover: false,
     dryRun: false,
     help: false,
   };
@@ -83,6 +85,9 @@ function parseCliArgs(argv: string[]): CliArgs {
       case "--no-telegram":
         args.noTelegram = true;
         break;
+      case "--no-cover":
+        args.noCover = true;
+        break;
       case "--dry-run":
         args.dryRun = true;
         break;
@@ -116,6 +121,7 @@ Options:
   --force-tts                Bypass per-step TTS cache and re-synthesize audio
   --force-normalize          Re-run Stage 0 CFR normalization & Gemini proxy generation
   --no-telegram              Skip Telegram mobile handoff even if credentials are set
+  --no-cover                 Skip custom cover image generation and Telegram cover photo
   --dry-run                  Offline synthetic voiceover test ($0 API cost; requires --script)
   --help, -h                 Show this help message
 `);
@@ -264,6 +270,7 @@ async function main(): Promise<void> {
     config,
     outputVideoPath,
     bgmPath: bgmOpt,
+    skipCover: args.noCover,
   });
   console.log(
     `  ✓ Rendered ${path.relative(process.cwd(), mastered.outputVideoPath)} (BGM: ${mastered.bgmTrack ?? "none — ready for native TikTok sound"})`
